@@ -2825,7 +2825,7 @@ fn memory_status() -> Option<MemoryStatusEx> {
 }
 
 /// Installed physical RAM in GiB (rounded down), or `None` if unavailable.
-fn total_ram_gib() -> Option<u64> {
+pub(crate) fn total_ram_gib() -> Option<u64> {
     memory_status().filter(|m| m.ull_total_phys > 0).map(|m| m.ull_total_phys >> 30)
 }
 
@@ -3112,6 +3112,27 @@ impl BulkLimit {
 /// as the live queue, without carrying hysteresis between independent runs.
 pub(crate) fn effective_compile_slots(max_threads: usize, headroom: Option<u64>) -> usize {
     BulkLimit::Full.update(headroom).slots(max_threads)
+}
+
+/// Offline preparation (Prepare Shaders) slots: the same installed-RAM cap
+/// the live workers get (`memory_cap`: 4 on a 16 GiB PC), which the offline
+/// pool previously skipped -- it ran 3/4 of logical processors (12 on a
+/// 16-thread laptop) until headroom fell under 2 GiB, by which point the
+/// driver had retained enough physical RAM that the pool collapsed to the
+/// 2/1-worker throttle for the rest of the run. Also scale down smoothly
+/// with headroom (one worker per GiB free) instead of falling off the
+/// 2 GiB / 1 GiB cliffs, so concurrency degrades gradually as the driver
+/// cache grows and recovers as pages are returned.
+pub(crate) fn offline_compile_slots(
+    max_threads: usize,
+    headroom: Option<u64>,
+    ram_gib: Option<u64>,
+) -> usize {
+    let capped = max_threads.max(1).min(memory_cap(ram_gib));
+    match headroom {
+        None => capped,
+        Some(bytes) => capped.min(usize::try_from(bytes >> 30).unwrap_or(usize::MAX).max(1)),
+    }
 }
 
 /// Whether bulk startup/loading pipeline compilation is active (menu hold or
@@ -4061,6 +4082,17 @@ mod tests {
         assert_ne!(after, before);
         let bytes = format!("vertex0123456789abcdef{}", state.describe());
         assert_eq!(after.as_ref(), &blake3::hash(bytes.as_bytes()).to_hex()[..32]);
+    }
+
+    #[test]
+    fn offline_slots_cap_by_installed_ram_and_scale_with_headroom() {
+        assert_eq!(offline_compile_slots(12, Some(64 * GIB), Some(16)), 4);
+        assert_eq!(offline_compile_slots(12, None, Some(16)), 4);
+        assert_eq!(offline_compile_slots(12, Some(3 * GIB), Some(16)), 3);
+        assert_eq!(offline_compile_slots(12, Some(2 * GIB), Some(16)), 2);
+        assert_eq!(offline_compile_slots(12, Some(0), Some(16)), 1);
+        assert_eq!(offline_compile_slots(12, Some(64 * GIB), Some(32)), 8);
+        assert_eq!(offline_compile_slots(2, Some(64 * GIB), Some(16)), 2);
     }
 
     #[test]
