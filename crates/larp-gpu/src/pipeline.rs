@@ -1239,7 +1239,7 @@ pub fn wait_until_all_made() {
 /// compile is throttled at.
 pub fn compile_slots(max: usize) -> usize {
     let headroom = make::avail_memory_headroom().map(|(commit, physical)| commit.min(physical));
-    make::effective_compile_slots(max, headroom)
+    make::offline_compile_slots(max, headroom, make::total_ram_gib())
 }
 
 /// Graphics shader hashes worth a host pipeline check in balanced offline
