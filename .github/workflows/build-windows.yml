@@ -1,7 +1,7 @@
 name: Build Windows exe
 on:
   push:
-    branches: [fix/prepare-ram-cap]
+    branches: [fix/prepare-ram-cap, fix/lean-shaders-visual]
   workflow_dispatch:
 permissions:
   contents: read
